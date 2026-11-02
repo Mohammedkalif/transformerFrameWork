@@ -106,6 +106,7 @@ class Encoder(nn.Module):
 
         return x
 
+#transformer
 class Transformer(nn.Module):
     def __init__(self, scrVocabSize  , dModel = 128 , numHead = 4 , dff = 512 , numEncoderLayer = 3 , numDecoderLayer = 3 , dropout = 0.1):
         super().__init__()
