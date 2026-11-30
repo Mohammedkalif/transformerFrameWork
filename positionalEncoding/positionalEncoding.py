@@ -45,10 +45,10 @@ class LearnedPositionalEncodig(positionalEncoding):
 
         self.positionalEmbedding = nn.Embedding(maxLen , dModel)
     def forward(self,x):
-        seqLen = x.size(0)
+        seqLen = x.size(1)
         positions = torch.arange(seqLen , device=x.device)
 
-        posEmbeddings = self.positionalEmbedding(positions).unsqueeze(1)
+        posEmbeddings = self.positionalEmbedding(positions).unsqueeze(0)
         x = x+posEmbeddings
 
         return self.dropout(x)
