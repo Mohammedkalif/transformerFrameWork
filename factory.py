@@ -11,7 +11,7 @@ from LayerNorm import LayerNorm
 
 class positionalEncodingFactory:
     options = {
-                "sinudoidal" : positionalEncoding.SinudoinalPositionalEncoding,
+                "sinusoidal" : positionalEncoding.SinudoinalPositionalEncoding,
                 "learned" : positionalEncoding.LearnedPositionalEncodig
             }
     @classmethod
@@ -24,4 +24,4 @@ class positionalEncodingFactory:
         return component(**kwargs)
     @classmethod
     def availableOptions(cls):
-        return list(cls.option)
+        return list(cls.options)
