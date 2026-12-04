@@ -1,6 +1,2 @@
-# import attentionMachanism
-# import positionalEncoding
-# import LayerNorm
+import factory
 
-# class buidTransformer():
-#     def transformerBuilder(self, encoder, decoder, pe, attention, )
