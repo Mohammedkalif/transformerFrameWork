@@ -29,6 +29,12 @@ class positionalEncodingFactory:
     def availableOptions(cls):
         return list(cls.options)
 
+class LayerNormFactory:
+    def create(**kwargs):
+        component = LayerNorm(**kwargs)
+        return component
+    
+
 class FeedForwardNNfactory:
     activeFunctOption = {
         "RELU" : nn.ReLU,
