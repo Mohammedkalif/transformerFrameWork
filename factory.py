@@ -5,12 +5,26 @@ from FeedForwardNN import MLP
 import torch
 import torch.nn as nn
 
-# class attentionFactory:
-#     @staticmethod
-#     def create(attentionType):
-#         options = {
-            
-#         }
+class attentionFactory:
+    options = {
+                "self" : attention.attentionMachanism,
+                "cross" : attention.attentionMachanism,
+                "casual" : attention.CasualSelfAttention
+            }
+    @classmethod
+    def create(cls , attentionType , **kwargs):
+        attentionType = attentionType.lower()
+        try:
+            component  = cls.options[attentionType]
+        except KeyError:
+            raise ValueError(f"Unknown parameter {attentionType}."
+                             f"Select from {list(cls.options)}")
+        return component(**kwargs)
+    @classmethod
+    def availableOptions(cls):
+        return list(cls.options)
+    
+
 
 class positionalEncodingFactory:
     options = {
@@ -18,21 +32,22 @@ class positionalEncodingFactory:
                 "learned" : positionalEncoding.LearnedPositionalEncodig
             }
     @classmethod
-    def create(cls, peType, **kwargs):   
+    def create(cls, peType, **kwargs):  
+        peType = peType.lower()
         try:
             component = cls.options[peType]
         except KeyError:
             raise ValueError(f"Unknown parameter {peType}."
-                             f"Select from {list(positionalEncodingFactory.options)}")
+                             f"Select from {list(cls.options)}")
         return component(**kwargs)
     @classmethod
     def availableOptions(cls):
         return list(cls.options)
 
 class LayerNormFactory:
+    @staticmethod
     def create(**kwargs):
-        component = LayerNorm(**kwargs)
-        return component
+        return LayerNorm.LayerNorm(**kwargs)
     
 
 class FeedForwardNNfactory:
@@ -49,7 +64,7 @@ class FeedForwardNNfactory:
         except KeyError:
             raise ValueError(f"Unknown parameter {activeFunct}."
                              f"Select from {list(cls.activeFunctOption)}")
-        return MLP(activeFunct = component , **kwargs)
+        return MLP.MLP(activeFunct = component , **kwargs)
 
     @classmethod
     def availableOptions(cls):
