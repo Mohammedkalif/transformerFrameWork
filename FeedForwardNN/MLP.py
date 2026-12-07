@@ -1,7 +1,7 @@
 import torch
 import torch.nn as nn
 class MLP(nn.Module):
-    def __init__(self, dModle , activeFunct=nn.GELU() , bias = True , dropout = 0.1):
+    def __init__(self, dModle , activeFunct=nn.GELU , bias = True , dropout = 0.1):
         super().__init__()
         self.inLayer = nn.Linear(dModle , 4*dModle , bias=bias)
         self.active = activeFunct()
