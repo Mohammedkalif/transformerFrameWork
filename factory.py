@@ -9,7 +9,7 @@ class attentionFactory:
     options = {
                 "self" : attention.attentionMachanism,
                 "cross" : attention.attentionMachanism,
-                "casual" : attention.CasualSelfAttention
+                "causal" : attention.CasualSelfAttention
             }
     @classmethod
     def create(cls , attentionType , **kwargs):
