@@ -29,7 +29,7 @@ class SinudoinalPositionalEncoding(positionalEncoding):
         position = torch.arange(maxLen , dtype=torch.float).unsqueeze(1)
         divTerm = torch.exp(torch.arange(0 , dModel , 2).float()*(-math.log(10000.0) / dModel))
 
-        pe = torch.zeros(maxLen , 1 , dModel)
+        pe = torch.zeros(1 , maxLen , dModel)
         pe[: , 0 , 0::2] = torch.sin(position*divTerm)
         pe[: , 0 , 1::2] = torch.cos(position*divTerm)
 
