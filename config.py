@@ -19,7 +19,6 @@ class TransformerConfiguration:
     peType: str = "learned"
     activeFunc: str = "GELU"
     layerNormType: str = "pre"
-    normFirst: bool = True
     bias: bool = True
     dropout: float = 0.1
 
