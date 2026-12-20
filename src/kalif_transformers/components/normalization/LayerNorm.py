@@ -1,12 +1,8 @@
-import torch
-import torch.nn as nn
-from torch.nn import functional as F
+from torch import nn
+from ...registry import register_component
 
-class LayerNorm(nn.Module):
-    def __init__(self, ndim, bias = True):
-        super().__init__()
-        self.weight = nn.Parameter(torch.ones(ndim))
-        self.bias = nn.Parameter(torch.zeros(ndim)) if bias else None
 
-    def forward(self , input):
-        return F.layer_norm(input , self.weight.shape , self.weight , self.bias , 1e-5)
+@register_component("normalization", "layernorm")
+class LayerNorm(nn.LayerNorm):
+    def __init__(self, d_model: int, eps: float = 1e-5):
+        super().__init__(d_model, eps=eps)
