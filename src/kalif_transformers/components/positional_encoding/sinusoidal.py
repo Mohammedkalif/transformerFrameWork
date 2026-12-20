@@ -1,54 +1,30 @@
 import math
 import torch
-import torch.nn as nn
-from abc import ABC , abstractmethod
+from torch import Tensor
+from ...interfaces import PositionEncoding
+from ...registry import register_component
 
-class positionalEncoding(nn.Module , ABC):
-    """
-    This class is to implement different tecniques of positional encodings , the encodings that will be implemented in this class is following
-    
-    ->Sinudoidal positional encoding
-    ->Leared positional encoding
-    """
-    def __init__(self, dModel, maxLen, dropout=0.1):
+
+@register_component("position", "sinusoidal")
+class SinusoidalPositionEncoding(PositionEncoding):
+    def __init__(self, d_model: int, max_seq_len: int = 2048):
         super().__init__()
+        positions = torch.arange(max_seq_len, dtype=torch.float32)[:, None]
+        freq = torch.exp(torch.arange(0, d_model, 2, dtype=torch.float32) * (-math.log(10000.0) / d_model))
+        table = torch.zeros(max_seq_len, d_model)
+        table[:, 0::2] = torch.sin(positions * freq)
+        table[:, 1::2] = torch.cos(positions * freq[:d_model // 2])
+        self.register_buffer("table", table, persistent=False)
 
-        self.dModel = dModel
-        self.maxLen = maxLen
-        self.dropout = nn.Dropout(dropout)
-
-    @abstractmethod
-    def forward(self , x):
-        pass
-
-
-
-class SinudoinalPositionalEncoding(positionalEncoding):
-    def __init__(self, dModel, maxLen, dropout=0.1):
-        super().__init__(dModel , maxLen , dropout)
-        position = torch.arange(maxLen , dtype=torch.float).unsqueeze(1)
-        divTerm = torch.exp(torch.arange(0 , dModel , 2).float()*(-math.log(10000.0) / dModel))
-
-        pe = torch.zeros(1 , maxLen , dModel)
-        pe[0 , : , 0::2] = torch.sin(position*divTerm)
-        pe[0 , : , 1::2] = torch.cos(position*divTerm)
-
-        self.register_buffer("pe" , pe)
-    def forward(self, x):
-       x = x+self.pe[:x.size(0)]
-       return self.dropout(x)
-
-    
-class LearnedPositionalEncodig(positionalEncoding):
-    def __init__(self, dModel, maxLen, dropout=0.1):
-        super().__init__(dModel, maxLen, dropout)
-
-        self.positionalEmbedding = nn.Embedding(maxLen , dModel)
-    def forward(self,x):
-        seqLen = x.size(1)
-        positions = torch.arange(seqLen , device=x.device)
-
-        posEmbeddings = self.positionalEmbedding(positions).unsqueeze(0)
-        x = x+posEmbeddings
-
-        return self.dropout(x)
+    def forward(self, x: Tensor, *, offset: int = 0, position_ids: Tensor | None = None) -> Tensor:
+        if position_ids is None:
+            if offset < 0 or offset + x.shape[1] > len(self.table):
+                raise ValueError("sequence positions exceed max_seq_len")
+            pos = self.table[offset:offset + x.shape[1]]
+        else:
+            if position_ids.shape != x.shape[:2] or position_ids.dtype not in (torch.int32, torch.int64):
+                raise ValueError("position_ids must be integer [B,T]")
+            if position_ids.numel() and (position_ids.min() < 0 or position_ids.max() >= len(self.table)):
+                raise ValueError("position_ids exceed max_seq_len")
+            pos = self.table[position_ids.to(self.table.device)]
+        return x + pos.to(dtype=x.dtype, device=x.device)
