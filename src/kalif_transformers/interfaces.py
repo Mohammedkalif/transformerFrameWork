@@ -62,7 +62,7 @@ class TransformerBlock(nn.Module , ABC):
     @abstractmethod
     def forward(self , x: Tensor , * , mask: Tensor | None = None,
                 memory: Tensor | None=None , memory_mask: Tensor | None=None,
-                cache: BlockCache | None=None , use_cache: bool = False) -> BlockOutPut:
+                cache: BlockCache | None=None , use_cache: bool = False , return_attentions: bool = False) -> BlockOutPut:
         raise NotImplementedError
 
 class PositionEncoding(nn.Module, ABC):
