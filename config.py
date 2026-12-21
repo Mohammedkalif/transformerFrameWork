@@ -1,49 +1,84 @@
+"""Compatibility configuration for the original transformerBuilder API.
+
+New applications should use kalif_transformers.TransformerConfig directly.
+"""
+
 from dataclasses import dataclass
-from typing import Optional
+from kalif_transformers import BlockConfig, ComponentSpec, StackConfig, TransformerConfig
+
 
 @dataclass
 class TransformerConfiguration:
-    encoder: bool   # True or False to tell whether encoder exists
-    decoder: bool   # True or False to tell whether decoder exists
+    encoder: bool
+    decoder: bool
     vocabSize: int
     dModel: int
     nHead: int
-    nLayers: int    # Number of encoder / decoder layers
+    nLayers: int
     maxLen: int
-
-    # Attention types (auto-assigned in __post_init__ if left as None)
-    encoderAttentionType: Optional[str] = None
-    decoderAttentionType: Optional[str] = None
-
-    # Default, overridden if needed
-    peType: str = "learned"
+    encoderAttentionType: str | None = None
+    decoderAttentionType: str | None = None
+    peType: str | None = "learned"
     activeFunc: str = "GELU"
     layerNormType: str = "pre"
     bias: bool = True
     dropout: float = 0.1
+    attentionBias: bool | None = None
 
     def __post_init__(self):
-        assert self.encoder or self.decoder, "At least one of encoder or decoder must be True"
-        assert self.dModel % self.nHead == 0, "dModel must be divisible by nHead"
-        assert self.dModel % 2 == 0, "dModel must be even"
-        assert self.layerNormType == "pre" or self.layerNormType == "post" , (f"Unknown layernorm type {self.layerNormType}")
-
-        # Encoder validation
-        if self.encoder:
-            if self.encoderAttentionType is None:
-                self.encoderAttentionType = "self"
-            assert self.encoderAttentionType.lower() == "self", (
-                f"Invalid encoderAttentionType '{self.encoderAttentionType}'. Encoder must use 'self'."
+        for name in ("encoderAttentionType", "decoderAttentionType", "peType", "layerNormType"):
+            value = getattr(self, name)
+            if isinstance(value, str):
+                setattr(self, name, value.lower())
+        if self.encoderAttentionType not in (None, "self"):
+            raise ValueError("encoderAttentionType must be 'self'")
+        if self.decoderAttentionType not in (None, "casual", "causal"):
+            raise ValueError(
+                "decoderAttentionType must be 'causal' (legacy 'casual' is also accepted)"
             )
-        else:
-            assert self.encoderAttentionType is None, "encoderAttentionType set, but encoder=False"
+        self.to_config().validate()
 
-        # Decoder validation
-        if self.decoder:
-            if self.decoderAttentionType is None:
-                self.decoderAttentionType = "casual"
-            assert self.decoderAttentionType.lower() in ("casual", "self"), (
-                f"Invalid decoderAttentionType '{self.decoderAttentionType}'. Choose 'casual' or 'self'."
+    def block_config(self):
+        relative = self.peType in ("rotary", "rope", "alibi")
+        attention_bias = self.bias if self.attentionBias is None else self.attentionBias
+        return BlockConfig(
+            norm_style=self.layerNormType,
+            attention=ComponentSpec(
+                "multihead",
+                {"bias": attention_bias, "position_encoding": self.peType if relative else None},
+            ),
+            cross_attention=ComponentSpec("multihead", {"bias": attention_bias}),
+            normalization=ComponentSpec("layernorm", {"bias": self.bias}),
+            feedforward=ComponentSpec(
+                "mlp", {"activation": self.activeFunc.lower(), "bias": self.bias}
+            ),
+        )
+
+    def to_config(self):
+        def stack(*, final_norm=True):
+            return StackConfig(
+                d_model=self.dModel,
+                n_heads=self.nHead,
+                n_layers=self.nLayers,
+                dropout=self.dropout,
+                block=self.block_config(),
+                final_norm=ComponentSpec("layernorm", {"bias": self.bias})
+                if final_norm and self.layerNormType == "pre"
+                else None,
             )
-        else:
-            assert self.decoderAttentionType is None, "decoderAttentionType set, but decoder=False"
+
+        position = None if self.peType in ("rotary", "rope", "alibi") else self.peType
+        return TransformerConfig(
+            encoder=stack(final_norm=not self.decoder) if self.encoder else None,
+            decoder=stack() if self.decoder else None,
+            src_vocab_size=self.vocabSize,
+            tgt_vocab_size=self.vocabSize,
+            src_position=position,
+            tgt_position=position,
+            max_seq_len=self.maxLen,
+            head=ComponentSpec("projection", {"bias": False}),
+            loss="cross_entropy",
+            tie_weights=True,
+            share_embeddings=self.encoder and self.decoder,
+            initializer="normal",
+        )
