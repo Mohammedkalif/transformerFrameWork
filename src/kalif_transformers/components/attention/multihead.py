@@ -7,7 +7,7 @@ from ...utils.masks import causal_mask, normalize_mask
 
 
 @register_component("attention" , "multihead")
-class MultiheadAttention(Attention):
+class MultiHeadAttention(Attention):
     supports_cache = True
     def __init__(self, d_model : int , n_heads : int , dropout : float = 0.0 , context_dim : int | None = None , bias: bool = True):
         super().__init__()
@@ -55,7 +55,10 @@ class MultiheadAttention(Attention):
             weights = torch.softmax(scores.masked_fill(~valid , 0)).masked_fill(~valid , 0)
             y = F.dropout(weights , p=p , training=self.training)@v
         else:
-            y = F.scaled_dot_product_attention(q, k, v, attn_mask=mask , dropout_p=p , is_causal=causal)
+            # PyTorch rejects an explicit mask together with is_causal=True.
+            # The causal mask above already encodes the restriction, so let
+            # SDPA use its causal fast path only when no explicit mask exists.
+            y = F.scaled_dot_product_attention(q, k, v, attn_mask=mask , dropout_p=p , is_causal=causal and mask is None)
         y = self.out_proj(y.transpose(-2,-1).contiguous().reshape(b , nq , -1))
         return AttentionOutput(y , weights , KVCache(k , v) if use_cache else None)
     
