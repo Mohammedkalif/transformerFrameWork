@@ -1,9 +1,42 @@
+from dataclasses import replace
+
 from torch import Tensor, nn
-from ..config import BlockConfig, StackConfig
-from ..interfaces import BlockCache, BlockOutput, KVCache, StackOutput
+from ..config import BlockConfig, ComponentSpec, StackConfig
+from ..interfaces import BlockCache, BlockOutput, KVCache, StackOutput, accepts_position_ids
 from ..registry import registry
 from ..utils.masks import combine_masks
 from .block import Block
+
+
+def _build_block(block, **defaults) -> nn.Module:
+    if not isinstance(block, BlockConfig):
+        return registry.build("block", block, clone=True, **defaults)
+    if block.block is None:
+        return Block(block, **defaults)
+
+    # Keep the config consistent for factories delegating to Block.
+    if isinstance(block.block, ComponentSpec):
+        options = block.block.kwargs
+        overrides = {
+            k: options[k] for k in ("n_heads", "dropout", "d_ff", "norm_style") if k in options
+        }
+        block = replace(block, **overrides)
+        block.validate(defaults["d_model"], defaults["n_heads"], defaults["dropout"])
+    if block.n_heads is not None:
+        defaults["n_heads"] = block.n_heads
+    if block.dropout is not None:
+        defaults["dropout"] = block.dropout
+    return registry.build(
+        "block",
+        block.block,
+        clone=True,
+        config=block,
+        **defaults,
+        _named_defaults={
+            "d_ff": block.d_ff or 4 * defaults["d_model"],
+            "norm_style": block.norm_style,
+        },
+    )
 
 
 class Stack(nn.Module):
@@ -22,18 +55,8 @@ class Stack(nn.Module):
             causal=causal,
             context_dim=context_dim,
         )
-        modules = []
-        for block in config.expanded_blocks():
-            if isinstance(block, BlockConfig):
-                module = (
-                    Block(block, **common)
-                    if block.block is None
-                    else registry.build("block", block.block, clone=True, config=block, **common)
-                )
-            else:
-                module = registry.build("block", block, clone=True, **common)
-            modules.append(module)
-        self.blocks = nn.ModuleList(modules)
+        self.blocks = nn.ModuleList(_build_block(b, **common) for b in config.expanded_blocks())
+        self._block_position_ids = tuple(accepts_position_ids(b) for b in self.blocks)
         self.norm = (
             nn.Identity()
             if config.final_norm is None
@@ -119,11 +142,7 @@ class Stack(nn.Module):
         cross_attentions = [] if return_attentions and memory is not None else None
         caches = [] if use_cache else None
         for i, block in enumerate(self.blocks):
-            position_kwargs = (
-                {"position_ids": position_ids}
-                if getattr(block, "supports_position_ids", False)
-                else {}
-            )
+            position_kwargs = {"position_ids": position_ids} if self._block_position_ids[i] else {}
             out = block(
                 x,
                 mask=mask,

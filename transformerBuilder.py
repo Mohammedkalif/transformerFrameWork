@@ -1,11 +1,12 @@
 """Compatibility facade for the original kalif constructor and tuple outputs."""
 
 from dataclasses import asdict
-from contextlib import nullcontext
 import warnings
 import torch
 from torch import nn
 from kalif_transformers import GenerationConfig, Transformer, sample_token
+from kalif_transformers.serialization.io import load_restricted
+from kalif_transformers.utils.mode import temporary_eval
 from config import TransformerConfiguration
 
 
@@ -110,15 +111,11 @@ class kalif(nn.Module):
             max_new_tokens=max_new_tokens, strategy="sampling", temperature=temperature, top_k=top_k
         )
         config.validate()
-        was_training = self.training
-        self.eval()
-        try:
+        with temporary_eval(self):
             for _ in range(max_new_tokens):
                 logits = self.model(idx[:, -self.config.maxLen :]).logits[:, -1]
                 idx = torch.cat((idx, sample_token(logits, config)), dim=1)
             return idx
-        finally:
-            self.train(was_training)
 
     def save(self, path):
         torch.save(
@@ -133,9 +130,8 @@ class kalif(nn.Module):
     @classmethod
     def load(cls, path, device="cpu"):
         # Original files stored this local dataclass. Never enable unrestricted pickle.
-        safe_globals = getattr(torch.serialization, "safe_globals", None)
-        with safe_globals([TransformerConfiguration]) if safe_globals else nullcontext():
-            checkpoint = torch.load(path, map_location="cpu", weights_only=True)
+        with torch.serialization.safe_globals([TransformerConfiguration]):
+            checkpoint = load_restricted(path)
         state = checkpoint["model_state_dict"]
         if checkpoint.get("format_version") == 2:
             cfg = TransformerConfiguration(**checkpoint["config"])

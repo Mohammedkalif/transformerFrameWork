@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields, replace
 from typing import Any, Literal
 from numbers import Integral
 
@@ -23,6 +23,26 @@ class ComponentSpec:
 @dataclass(frozen=True)
 class Shared:
     module: Any
+
+
+def _same_embedding(source, target) -> bool:
+    def normalize(spec):
+        if isinstance(spec, Shared):
+            return spec.module
+        return ComponentSpec(spec) if isinstance(spec, str) else spec
+
+    source, target = normalize(source), normalize(target)
+    if source is None or target is None:
+        return False
+    if source is target:
+        return True
+    if isinstance(source, ComponentSpec) and isinstance(target, ComponentSpec):
+        try:
+            return source == target
+        except (RuntimeError, ValueError):
+            # Tensor-valued options may not define scalar equality.
+            return False
+    return False
 
 
 @dataclass
@@ -119,3 +139,21 @@ class TransformerConfig:
             or self.src_vocab_size != self.tgt_vocab_size
         ):
             raise ValueError("shared embeddings require equal dimensions and vocabulary sizes")
+        if self.share_embeddings and not _same_embedding(self.src_embedding, self.tgt_embedding):
+            raise ValueError(
+                "shared embeddings require matching nonempty src_embedding and tgt_embedding "
+                "specs or the same injected module"
+            )
+
+
+def snapshot(value: Any) -> Any:
+    """Copy configuration containers while retaining injected modules and callables."""
+    if isinstance(value, (TransformerConfig, StackConfig, BlockConfig, ComponentSpec)):
+        return replace(value, **{f.name: snapshot(getattr(value, f.name)) for f in fields(value)})
+    if isinstance(value, dict):
+        return {k: snapshot(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [snapshot(v) for v in value]
+    if isinstance(value, tuple):
+        return tuple(snapshot(v) for v in value)
+    return value

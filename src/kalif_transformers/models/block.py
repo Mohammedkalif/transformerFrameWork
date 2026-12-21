@@ -1,6 +1,6 @@
 from torch import Tensor, nn
 from ..config import BlockConfig
-from ..interfaces import BlockCache, BlockOutput, TransformerBlock
+from ..interfaces import BlockCache, BlockOutput, TransformerBlock, accepts_position_ids
 from ..registry import registry
 
 
@@ -23,6 +23,7 @@ class Block(TransformerBlock):
         p = dropout if config.dropout is None else config.dropout
         common = dict(d_model=d_model, n_heads=heads, dropout=p)
         self.attention = registry.build("attention", config.attention, clone=True, **common)
+        self._attention_position_ids = accepts_position_ids(self.attention)
         self.cross_attention = (
             None
             if context_dim is None
@@ -77,15 +78,11 @@ class Block(TransformerBlock):
         cache=None,
         use_cache=False,
         return_attentions=False,
-        position_ids=None,
+        position_ids: Tensor | None = None,
     ):
         if (cache is not None or use_cache) and not self.supports_cache:
             raise ValueError("block contains attention without cache support")
-        position_kwargs = (
-            {"position_ids": position_ids}
-            if getattr(self.attention, "supports_position_ids", False)
-            else {}
-        )
+        position_kwargs = {"position_ids": position_ids} if self._attention_position_ids else {}
         a = self.attention(
             self._input(x, self.norm1),
             mask=mask,

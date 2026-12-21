@@ -73,6 +73,10 @@ class ProjectionHead(OutputHead):
         self.proj = nn.Linear(d_model, dim, bias=bias)
 
     @property
+    def supports_cache(self) -> bool:
+        return self.pooling is None
+
+    @property
     def weight(self) -> nn.Parameter:
         return self.proj.weight
 

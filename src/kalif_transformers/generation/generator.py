@@ -3,6 +3,7 @@ from typing import Callable, Iterator
 import math
 import torch
 from torch import Tensor
+from ..utils.mode import temporary_eval
 
 
 @dataclass
@@ -45,16 +46,27 @@ class GenerationConfig:
                 raise ValueError("special token IDs must be nonnegative")
 
 
-def sample_token(logits: Tensor, config: GenerationConfig, generator=None) -> Tensor:
-    config.validate()
-    if logits.ndim != 2 or logits.shape[-1] == 0 or not logits.is_floating_point():
-        raise ValueError("sampling logits must be floating [B,V]")
+def _validate_logits(logits: Tensor) -> None:
+    if (
+        not isinstance(logits, Tensor)
+        or logits.ndim != 2
+        or logits.numel() == 0
+        or not logits.is_floating_point()
+    ):
+        raise ValueError("generation logits must be nonempty floating [B,V]")
     if (
         torch.isnan(logits).any()
         or torch.isposinf(logits).any()
         or torch.isneginf(logits).all(-1).any()
     ):
-        raise ValueError("every sampling row needs finite logits and at least one allowed token")
+        raise ValueError(
+            "logits must exclude NaN and +inf and have at least one allowed token per row"
+        )
+
+
+def sample_token(logits: Tensor, config: GenerationConfig, generator=None) -> Tensor:
+    config.validate()
+    _validate_logits(logits)
     if config.strategy == "greedy":
         return logits.argmax(dim=-1, keepdim=True)
     if config.strategy != "sampling":
@@ -171,7 +183,11 @@ class Generator:
                 past_key_values=cache,
                 use_cache=use_cache,
             )
-        if out.logits.ndim != 3 or out.logits.shape[:2] != current.shape:
+        if (
+            not isinstance(out.logits, Tensor)
+            or out.logits.ndim != 3
+            or out.logits.shape[:2] != current.shape
+        ):
             raise ValueError("generation head must return [B,T,V] logits")
         vocab_size = getattr(self.model.tgt_embedding, "num_embeddings", None)
         if vocab_size is not None and out.logits.shape[-1] > vocab_size:
@@ -191,7 +207,11 @@ class Generator:
 
     def _iterate(self, seq, valid, enc, source_mask, config, stopping_criteria, generator):
         cache = None
-        use_cache = config.use_cache and self.model.decoder.supports_cache
+        use_cache = (
+            config.use_cache
+            and self.model.decoder.supports_cache
+            and getattr(self.model.head, "supports_cache", False)
+        )
         finished = torch.zeros(seq.shape[0], dtype=torch.bool, device=seq.device)
         filler = (
             config.pad_token_id
@@ -226,9 +246,7 @@ class Generator:
         config.validate()
         if config.strategy == "beam":
             raise ValueError("beam search is not streamable")
-        was_training = self.model.training
-        self.model.eval()
-        try:
+        with temporary_eval(self.model):
             with torch.no_grad():
                 seq, valid, enc, source_mask = self._prepare(
                     input_ids, config, padding_mask, decoder_input_ids, decoder_padding_mask
@@ -243,8 +261,6 @@ class Generator:
                     except StopIteration:
                         break
                 yield token
-        finally:
-            self.model.train(was_training)
 
     @torch.no_grad()
     def generate(
@@ -260,9 +276,7 @@ class Generator:
     ) -> Tensor:
         config = config or GenerationConfig()
         config.validate()
-        was_training = self.model.training
-        self.model.eval()
-        try:
+        with temporary_eval(self.model):
             if config.strategy == "beam":
                 return self._beam(
                     input_ids,
@@ -280,8 +294,6 @@ class Generator:
             ):
                 pass
             return seq
-        finally:
-            self.model.train(was_training)
 
     def _beam(
         self,
@@ -311,13 +323,17 @@ class Generator:
                         candidates.append((tokens, mask, score, True))
                         continue
                     logits, _ = self._next_logits(tokens, mask, enc, source_mask, None, False)
+                    _validate_logits(logits)
                     self._validate_special_tokens(config, logits.shape[-1])
                     values, indices = (
-                        logits.float()
+                        (logits - logits.amax(dim=-1, keepdim=True))
+                        .float()
                         .log_softmax(dim=-1)
                         .topk(min(config.num_beams, logits.shape[-1]), dim=-1)
                     )
                     for val, index in zip(values[0], indices[0]):
+                        if val == -torch.inf:
+                            continue
                         new = torch.cat((tokens, index.reshape(1, 1)), dim=1)
                         new_mask = torch.cat(
                             (mask, torch.ones((1, 1), dtype=torch.bool, device=mask.device)), dim=1

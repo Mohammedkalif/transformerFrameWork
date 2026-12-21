@@ -4,6 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 import torch
+from packaging.specifiers import SpecifierSet
 
 try:
     from safetensors.torch import save_file, load_file
@@ -11,10 +12,19 @@ except ImportError:  # Keep core model imports usable without the optional seria
     save_file = load_file = None
 from ..config import BlockConfig, StackConfig, TransformerConfig, ComponentSpec
 from .._version import __version__
+from ..registry import independent_config
 
 FORMAT_VERSION = 1
 FRAMEWORK_VERSION = __version__
+_CHECKPOINT_TORCH = SpecifierSet(">=2.10.0,!=2.14.*")
 _TYPES = {c.__name__: c for c in (BlockConfig, StackConfig, TransformerConfig, ComponentSpec)}
+
+
+def load_restricted(path):
+    """Read a trusted PyTorch checkpoint, including when running directly from source."""
+    if torch.__version__ not in _CHECKPOINT_TORCH:
+        raise RuntimeError(f"Checkpoint loading requires PyTorch {_CHECKPOINT_TORCH}")
+    return torch.load(path, map_location="cpu", weights_only=True)
 
 
 def encode_config(value: Any) -> Any:
@@ -129,6 +139,8 @@ def load_pretrained(path, *, model_class=None, config=None, map_location="cpu", 
         if not metadata["config_saved"]:
             raise ValueError(f"Pass the original config explicitly: {metadata['config_error']}")
         config = load_config(path / "config.json")
+    else:
+        config = independent_config(config)
     weights_file = metadata.get("weights_file", "model.safetensors")
     if weights_file not in ("model.safetensors", "model.pt"):
         raise ValueError("unsupported weights_file in model metadata")
@@ -140,7 +152,7 @@ def load_pretrained(path, *, model_class=None, config=None, map_location="cpu", 
             )
         state = load_file(str(weights_path), device="cpu")
     else:
-        state = torch.load(weights_path, map_location="cpu", weights_only=True)
+        state = load_restricted(weights_path)
     model = (model_class or Transformer)(config).to(map_location)
     if metadata.get("framework_version") == "0.1.0":
         # Version 0.1 constructed unused cross-attention norms in every block.

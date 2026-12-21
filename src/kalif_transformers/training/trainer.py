@@ -8,9 +8,10 @@ import torch
 from torch import Tensor, nn
 from .history import TrainingHistory
 from .losses import CrossEntropy
+from ..utils.mode import temporary_eval
 from ..utils.random import capture_rng, restore_rng
 from ..config import TransformerConfig, positive_integer
-from ..serialization.io import encode_config
+from ..serialization.io import encode_config, load_restricted
 
 
 @dataclass
@@ -226,6 +227,16 @@ class Trainer:
         self._emit("step_end", row)
 
     def train_epoch(self) -> float:
+        if self._in_epoch:
+            raise RuntimeError("cannot start a nested training epoch")
+        self._in_epoch = True
+        try:
+            self._emit("epoch_start", {"epoch": self.epoch + 1})
+            return self._train_epoch()
+        finally:
+            self._in_epoch = False
+
+    def _train_epoch(self) -> float:
         self.model.train()
         self.model.zero_grad(set_to_none=True)
         total = group_loss = 0.0
@@ -256,12 +267,10 @@ class Trainer:
         loader = self.val_loader if loader is None else loader
         if loader is None:
             raise ValueError("no evaluation loader")
-        was_training = self.model.training
-        self.model.eval()
         totals = {f"metric/{k}": 0.0 for k in self.metrics}
         loss_sum = 0.0
         loss_weight = count = 0
-        try:
+        with temporary_eval(self.model):
             for batch in loader:
                 loss, logits, targets = self._step(batch)
                 weight = self._loss_weight(logits, targets)
@@ -276,19 +285,14 @@ class Trainer:
             if not count:
                 raise ValueError("empty evaluation loader or no valid targets")
             return {"val_loss": loss_sum / loss_weight, **{k: v / count for k, v in totals.items()}}
-        finally:
-            self.model.train(was_training)
 
     def fit(self) -> TrainingHistory:
+        if self._in_epoch:
+            raise RuntimeError("cannot call fit during a training epoch")
         self._emit("fit_start", {})
         while self.epoch < self.config.epochs:
             start = perf_counter()
-            self._emit("epoch_start", {"epoch": self.epoch + 1})
-            self._in_epoch = True
-            try:
-                loss = self.train_epoch()
-            finally:
-                self._in_epoch = False
+            loss = self.train_epoch()
             row = {"epoch": self.epoch + 1, "train_loss": loss}
             if self.val_loader is not None:
                 row.update(self.evaluate())
@@ -341,7 +345,7 @@ class Trainer:
     def load_checkpoint(self, path) -> None:
         if self._in_epoch:
             raise RuntimeError("checkpoints are supported at epoch boundaries only")
-        state = torch.load(path, map_location="cpu", weights_only=True)
+        state = load_restricted(path)
         if state.get("format_version") != 1:
             raise ValueError("unsupported checkpoint version")
         if (state["scheduler"] is None) != (self.scheduler is None):

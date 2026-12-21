@@ -11,6 +11,14 @@ optional dependency is installed.
   feed-forward variants, pooling, and image/continuous embeddings.
 - `test_reliability.py`: accumulation, reproducible resume, validation, generation,
   serialization failures, and compatibility adapters.
+- `test_model_contracts.py` covers configuration snapshots, component ownership,
+  custom block arguments, loss functions, positional IDs and caching.
+- `test_execution_contracts.py` covers mixed modes, epoch boundaries, generation
+  logits and CUDA training, export and resume.
+- `test_release.py` checks imports and restricted checkpoint loading.
+- `check_wheel.py` checks the final wheel for duplicate files and imports every
+  installed module. Run `python -I /path/to/tests/check_wheel.py /path/to/dist/*.whl`
+  outside the checkout after installing the wheel in a clean environment.
 - `notebooks/`: the original notebooks, retained for interactive experimentation.
 
 Install `.[dev]` to run the full CPU suite, including plots and safetensors.

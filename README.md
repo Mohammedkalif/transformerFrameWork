@@ -6,8 +6,8 @@ layers. The same model API handles training, cached decoding and export.
 
 ## Install and run
 
-Use Python 3.10+ and PyTorch 2.3+. Install a PyTorch build for your hardware,
-then run these commands from the repository root.
+Use Python 3.10+ and PyTorch `>=2.10.0,!=2.14.*`. Install a supported PyTorch
+build for your hardware, then run these commands from the repository root.
 
 ```bash
 python -m pip install -e '.[dev]'
@@ -17,6 +17,13 @@ python samples/decoder_only.py
 
 For the core library alone, use `python -m pip install -e .`. The optional
 `serialization` extra adds safetensors and the `plot` extra adds matplotlib.
+
+The minimum PyTorch version includes the fixes for
+[CVE-2025-32434](https://github.com/pytorch/pytorch/security/advisories/GHSA-53q9-r3pm-6pq6)
+and [CVE-2026-24747](https://github.com/pytorch/pytorch/security/advisories/GHSA-63cw-57p8-fm3p).
+PyTorch 2.14.x has a separate
+[checkpoint file-read vulnerability](https://github.com/pytorch/pytorch/security/advisories/GHSA-v32g-mr63-3j83)
+fixed in 2.15.0. Use a supported, up-to-date patch release.
 
 | Example | What it shows |
 | --- | --- |
@@ -84,6 +91,12 @@ For per-token regression, set `head="projection"`, `output_dim` and `loss="mse"`
 For a backbone, leave `head=None`. Set the relevant embedding to `None` to
 accept floating features of width `d_model` directly.
 
+With `share_embeddings=True`, the encoder and decoder use **one source embedding**.
+Both stacks need equal widths and vocabulary sizes. Specify matching nonempty
+embedding names and arguments on both sides (`"token"` equals `ComponentSpec("token")`),
+or supply the same custom module or factory to both. Conflicting specs and
+missing embeddings raise a configuration error.
+
 ## Choose components
 
 | Setting | Options |
@@ -104,6 +117,16 @@ component-specific arguments. Inspect registered options with
 heads must divide `d_model`. The number of K/V heads must divide the number
 of query heads. Grouped-query caches store only the K/V heads and expand
 them during attention for portability.
+
+For custom blocks, explicit `ComponentSpec.kwargs` take priority over the
+individual `BlockConfig`, which takes priority over stack defaults. Factories
+receive the resolved `n_heads` and `dropout` when accepted. Declare `d_ff` or
+`norm_style` by name to receive those settings as separate arguments.
+
+Pass a loss function as `loss=fn` when `fn(logits, targets)` computes the loss.
+Loss module instances and module classes are supported. Register a factory
+with `register_component("loss", "my_loss", factory)` and select it with
+`loss="my_loss"` or a `ComponentSpec`. A bare zero-argument function is rejected.
 
 **Positional encodings** can differ between source and target. Learned and
 sinusoidal positions use tables bounded by `max_seq_len`. RoPE rotates projected
@@ -137,6 +160,13 @@ cached and new keys. For padded or nonconsecutive positions, pass integer
 `position_ids` of shape `[B,Q]` for the new tokens. Keep the model, batch,
 encoder memory, device and dtype consistent across calls.
 
+Cached calls return only the current chunk. The token projection head and
+headless decoder support this. Sequence pooling (including `last` with padding)
+requires the full sequence, so pooled heads reject both `use_cache=True` and
+incoming `past_key_values`. Set `supports_cache=True` on a custom token head
+only if it can operate on each chunk independently. Generation recomputes
+prefixes for token heads without that flag.
+
 ```python
 model.eval()
 with torch.no_grad():
@@ -151,8 +181,11 @@ left- or right-padded prompts. Encoder-decoder generation requires
 positions within the configured table.
 
 `Generator.stream(...)` yields one `[B,1]` token tensor per step. Close the
-iterator when stopping early to restore the model's training mode. Beam
-search recomputes prefixes one example at a time and does not stream or cache.
+iterator when stopping early. Generation and trainer evaluation restore every
+module's previous training flag, including mixed modes. Beam search recomputes
+prefixes one example at a time and does not stream or cache. All strategies
+require floating logits, reject NaN and positive infinity, and allow negative
+infinity to mask tokens provided every row has a finite choice.
 
 ## Train and resume
 
@@ -189,6 +222,11 @@ DataLoader generator. Exact resume assumes matching model and trainer settings
 and reproducible datasets. Persistent worker and custom sampler state are
 outside the checkpoint.
 
+Save and restore checkpoints only between epochs. Both `fit()` and direct
+`train_epoch()` guard against checkpoint I/O and nested training during an
+epoch, starting with the `epoch_start` callbacks. Use `fit()` for epoch counters,
+validation, scheduler updates and `epoch_end` checkpoint callbacks.
+
 The training CLI accepts a local UTF-8 file and saves a character vocabulary,
 history, checkpoint and exported model. It uses the full splits by default.
 For a quick run, limit the number of batches per split.
@@ -206,16 +244,31 @@ model.save_pretrained("checkpoints/export")
 restored = Transformer.from_pretrained("checkpoints/export", map_location="cpu")
 ```
 
-Exports include JSON metadata and use safetensors when available. The fallback
-stores a PyTorch state dict loaded with `weights_only=True`. Loading restores
+Exports include JSON metadata and prefer SafeTensors when installed. The fallback
+stores a PyTorch state dict loaded with `weights_only=True`. **Only load
+training, legacy and fallback PyTorch checkpoints from trusted sources.**
+Restricted loading still requires a patched runtime. Loading restores
 tied weights, parameter dtypes and frozen parameters in evaluation mode.
 Writes are staged. Use a new directory when publishing to concurrent readers
 because the export spans multiple files.
 
-Registry names and `ComponentSpec` arguments serialize to JSON. Register
+Construction records a structural snapshot. Editing the input config, `model.config`
+or `model.get_config()` leaves the recorded architecture unchanged. To change
+the architecture, edit a copy and construct a new model. Snapshots keep references
+to injected modules, so changing a module's weights still changes that module.
+
+Registry names and JSON-compatible `ComponentSpec` arguments serialize to JSON. Register
 custom factories before loading their configs. Direct module instances,
-`Shared` values and arbitrary callables require the original configuration
-via `Transformer.from_pretrained(path, config=original_config)`.
+`Shared` values and arbitrary callables require a matching configuration
+via `Transformer.from_pretrained(path, config=model.get_config())`.
+
+Ordinary construction keeps directly injected embeddings, positions, heads,
+pooling and loss modules by identity. The per-block cloning rules below still
+apply. On explicit-config **restore**, the loader copies the component graph
+once. Ties and `Shared` aliases stay together inside the restored model and
+are independent of the original. If a module cannot be copied independently,
+use a registered factory that creates a fresh instance. Factories and functions
+must not capture or return existing model state.
 
 ```python
 from torch import nn
@@ -237,8 +290,13 @@ instance passed directly to a block is cloned per use. Wrap it in
 `Shared(module)` to share parameters. A stack's `blocks` list can mix block
 configs, module instances and registered block specs. Custom blocks return
 `BlockOutput` and custom attention returns `AttentionOutput`. Declare
-`supports_cache=True` when implementing caches and `supports_position_ids=True`
-to receive position IDs. See the [interfaces](src/kalif_transformers/interfaces.py).
+`supports_cache=True` when implementing caches. To receive position IDs, set
+`supports_position_ids=True` and accept `position_ids=None` as a keyword in
+`forward` (or accept `**kwargs`). Blocks and self-attention receive integer
+`[batch, current_chunk_length]` IDs when supplied. Legacy overrides without
+that keyword skip inherited support. Explicitly claiming support with an
+incompatible signature raises an error when the component is wired into a model.
+See the [interfaces](src/kalif_transformers/interfaces.py).
 
 ## Existing models
 
@@ -272,14 +330,16 @@ The notebooks are separate from test discovery. The training notebook can
 run a long job and saves under `checkpoints/notebook-shakespeare/`.
 
 ```bash
-python -m pytest --cov=kalif_transformers
+python -m pytest -v --cov=kalif_transformers --cov-report=term-missing
 python -m ruff check .
 python -m ruff format --check .
 python -m build
 ```
 
-CI covers CPU execution and wheel installation. CUDA checks run when a GPU is
-available. The trainer currently runs in one process.
+CI covers CPU execution on Python 3.10 with PyTorch 2.10.0 and Python 3.12
+with PyTorch 2.12.0, all four examples, and installed-wheel checks outside
+the checkout. CUDA checks run when a GPU is available. The trainer currently
+runs in one process.
 
 The attention implementation follows the [PyTorch SDPA API](https://docs.pytorch.org/docs/2.10/generated/torch.nn.functional.scaled_dot_product_attention.html)
 and the [RoPE](https://arxiv.org/abs/2104.09864) and

@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from inspect import Parameter, signature
 from torch import Tensor, nn
 
 
@@ -53,9 +54,43 @@ class ModelOutput:
     past_key_values: tuple[BlockCache, ...] | None = None
 
 
-class Attention(nn.Module, ABC):
+def _position_keyword(forward) -> bool:
+    params = signature(forward).parameters
+    return any(p.kind == Parameter.VAR_KEYWORD for p in params.values()) or (
+        "position_ids" in params
+        and params["position_ids"].kind in (Parameter.POSITIONAL_OR_KEYWORD, Parameter.KEYWORD_ONLY)
+    )
+
+
+def accepts_position_ids(module: nn.Module) -> bool:
+    """Validate explicit claims once, including for plain nn.Module components."""
+    if not getattr(module, "supports_position_ids", False):
+        return False
+    if not _position_keyword(module.forward):
+        raise ValueError(
+            f"{type(module).__name__} declares supports_position_ids=True "
+            "but forward must accept position_ids as a keyword"
+        )
+    return True
+
+
+class _PositionAware(nn.Module, ABC):
     supports_cache = False
     supports_position_ids = False
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        # A legacy override need not know about a newer base class's opt-in.
+        if (
+            cls.supports_position_ids
+            and "forward" in vars(cls)
+            and "supports_position_ids" not in vars(cls)
+        ):
+            cls.supports_position_ids = _position_keyword(cls.forward)
+
+
+class Attention(_PositionAware):
+    """Opt in to integer [B,Q] position_ids for the current self-attention queries."""
 
     @abstractmethod
     def forward(
@@ -68,13 +103,13 @@ class Attention(nn.Module, ABC):
         cache: KVCache | None = None,
         use_cache: bool = False,
         return_weights: bool = False,
+        position_ids: Tensor | None = None,
     ) -> AttentionOutput:
         raise NotImplementedError
 
 
-class TransformerBlock(nn.Module, ABC):
-    supports_cache = False
-    supports_position_ids = False
+class TransformerBlock(_PositionAware):
+    """Opt in to integer [B,Q] position_ids for the current chunk, excluding past keys."""
 
     @abstractmethod
     def forward(
@@ -87,6 +122,7 @@ class TransformerBlock(nn.Module, ABC):
         cache: BlockCache | None = None,
         use_cache: bool = False,
         return_attentions: bool = False,
+        position_ids: Tensor | None = None,
     ) -> BlockOutput:
         raise NotImplementedError
 
@@ -98,6 +134,9 @@ class PositionEncoding(nn.Module, ABC):
 
 
 class OutputHead(nn.Module, ABC):
+    # Opt in only if the head can consume just the current decoder chunk.
+    supports_cache = False
+
     @abstractmethod
     def forward(self, x: Tensor, *, padding_mask: Tensor | None = None) -> Tensor:
         raise NotImplementedError

@@ -1,8 +1,9 @@
 from dataclasses import replace
+from inspect import signature
 from typing import Any
 import torch
 from torch import Tensor, nn
-from ..config import BlockConfig, StackConfig, TransformerConfig, ComponentSpec
+from ..config import BlockConfig, StackConfig, TransformerConfig, ComponentSpec, snapshot
 from ..interfaces import ModelOutput, StackOutput
 from ..registry import registry
 from .stacks import Encoder, Decoder
@@ -43,11 +44,33 @@ def _resolve_stack_position(stack: StackConfig | None, position):
     return replace(stack, blocks=[configure(block) for block in stack.blocks]), None
 
 
+def _build_loss(spec):
+    if spec is None:
+        return None
+    if not callable(spec) or isinstance(spec, (type, nn.Module)):
+        return registry.build("loss", spec)
+    # A direct callable is always a loss function. Never probe it by executing it.
+    try:
+        params = signature(spec)
+    except (TypeError, ValueError):
+        return spec  # Some native functions expose no Python signature.
+    try:
+        params.bind(object(), object())
+    except TypeError as exc:
+        raise ValueError(
+            "a direct loss must accept (logits, targets); register a loss factory by name "
+            "or pass an instantiated loss module"
+        ) from exc
+    return spec
+
+
 class Transformer(nn.Module):
     def __init__(self, config: TransformerConfig):
         super().__init__()
         config.validate()
-        self.config = config
+        self._config = snapshot(config)
+        # Factories may retain or mutate their arguments. Isolate them from the record.
+        config = self.get_config()
         encoder, src_position = _resolve_stack_position(config.encoder, config.src_position)
         decoder, tgt_position = _resolve_stack_position(config.decoder, config.tgt_position)
         self.encoder = None if encoder is None else Encoder(encoder)
@@ -86,13 +109,7 @@ class Transformer(nn.Module):
                 pooling=config.pooling if config.num_classes is not None else None,
             )
         )
-        self.loss_fn = (
-            None
-            if config.loss is None
-            else config.loss
-            if callable(config.loss) and not isinstance(config.loss, type)
-            else registry.build("loss", config.loss)
-        )
+        self.loss_fn = _build_loss(config.loss)
         if config.tie_weights:
             embedding = self.tgt_embedding if self.decoder is not None else self.src_embedding
             if not hasattr(embedding, "weight") or not callable(
@@ -116,7 +133,7 @@ class Transformer(nn.Module):
             None
             if position is None
             else registry.build(
-                "position", position, d_model=stack.d_model, max_seq_len=self.config.max_seq_len
+                "position", position, d_model=stack.d_model, max_seq_len=self._config.max_seq_len
             )
         )
         return emb, pos
@@ -249,6 +266,16 @@ class Transformer(nn.Module):
         return_hidden_states: bool = False,
         return_attentions: bool = False,
     ) -> ModelOutput:
+        if (
+            self.decoder is not None
+            and (use_cache or past_key_values is not None)
+            and self.head is not None
+            and not getattr(self.head, "supports_cache", False)
+        ):
+            raise ValueError(
+                "output head does not support cached execution. Sequence pooling requires "
+                "the full sequence. Token heads can declare supports_cache=True."
+            )
         flags = dict(return_hidden_states=return_hidden_states, return_attentions=return_attentions)
         enc = encoder_output
         if enc is not None and (inputs is not None or inputs_embeds is not None):
@@ -343,8 +370,12 @@ class Transformer(nn.Module):
             past_key_values=out.past_key_values,
         )
 
+    @property
+    def config(self) -> TransformerConfig:
+        return self.get_config()
+
     def get_config(self) -> TransformerConfig:
-        return self.config
+        return snapshot(self._config)
 
     def count_parameters(self, trainable_only: bool = False) -> int:
         return sum(p.numel() for p in self.parameters() if not trainable_only or p.requires_grad)
@@ -391,7 +422,7 @@ class Transformer(nn.Module):
         return result
 
     def validate(self) -> None:
-        self.config.validate()
+        self._config.validate()
 
     def save_pretrained(self, path) -> None:
         from ..serialization.io import save_pretrained
