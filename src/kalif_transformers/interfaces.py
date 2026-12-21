@@ -20,7 +20,7 @@ class BlockCache:
     cross_attention: KVCache
 
 @dataclass
-class BlockOutPut:
+class BlockOutput:
     hidden: Tensor
     attentions: Tensor | None=None
     cross_attention: Tensor | None=None
@@ -31,7 +31,7 @@ class StackOutput:
     last_hidden_state: Tensor
     hidden_states: tuple[Tensor , ...] | None=None
     attentions: tuple[Tensor , ...] | None=None
-    cross_attentions = tuple[Tensor , ...] | None=None
+    cross_attentions : tuple[Tensor | None , ...] | None=None
     past_key_values: tuple[Tensor , ...] | None=None
 
 @dataclass
@@ -41,7 +41,7 @@ class ModelOutput:
     loss: Tensor | None=None
     hidden_states: tuple[Tensor , ...] | None=None
     attentions: tuple[Tensor , ...] | None=None
-    cross_attentions: tuple[Tensor , ...] | None=None
+    cross_attentions: tuple[Tensor | None , ...] | None=None
     encoder_output: StackOutput | None=None
     decoder_output: StackOutput | None=None
     past_key_values: tuple[BlockCache , ...] | None=None
@@ -62,7 +62,7 @@ class TransformerBlock(nn.Module , ABC):
     @abstractmethod
     def forward(self , x: Tensor , * , mask: Tensor | None = None,
                 memory: Tensor | None=None , memory_mask: Tensor | None=None,
-                cache: BlockCache | None=None , use_cache: bool = False , return_attentions: bool = False) -> BlockOutPut:
+                cache: BlockCache | None=None , use_cache: bool = False , return_attentions: bool = False) -> BlockOutput:
         raise NotImplementedError
 
 class PositionEncoding(nn.Module, ABC):
