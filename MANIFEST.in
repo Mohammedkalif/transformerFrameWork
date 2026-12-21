@@ -1,0 +1,4 @@
+include config.py block.py factory.py transformerBuilder.py train.py
+recursive-include samples *.py
+recursive-include tests *.py *.md *.ipynb
+include src/kalif_transformers/py.typed
