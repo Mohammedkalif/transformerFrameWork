@@ -3,7 +3,10 @@ from dataclasses import fields
 from pathlib import Path
 from typing import Any
 import torch
-from safetensors.torch import save_file, load_file
+try:
+    from safetensors.torch import save_file, load_file
+except ImportError:  # Keep core model imports usable without the optional serializer.
+    save_file = load_file = None
 from ..config import BlockConfig, StackConfig, TransformerConfig, ComponentSpec, Shared
 
 FORMAT_VERSION = 1
@@ -64,8 +67,14 @@ def save_pretrained(model, path) -> None:
         config_error = str(exc)
         (path / "config.json").unlink(missing_ok=True)
     state = {k: v.detach().cpu().contiguous().clone() for k, v in model.state_dict().items()}
-    save_file(state, str(path / "model.safetensors"))
+    if save_file is None:
+        torch.save(state, path / "model.pt")
+        weights_file = "model.pt"
+    else:
+        save_file(state, str(path / "model.safetensors"))
+        weights_file = "model.safetensors"
     metadata = dict(format_version=FORMAT_VERSION, framework_version=FRAMEWORK_VERSION, config_saved=config_error is None, config_error=config_error,
+                    weights_file=weights_file,
                     dtypes={k: str(v.dtype).removeprefix("torch.") for k, v in state.items()},
                     frozen=[name for name, p in model.named_parameters() if not p.requires_grad])
     (path / "metadata.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
@@ -82,7 +91,14 @@ def load_pretrained(path, *, model_class=None, config=None, map_location="cpu", 
             raise ValueError(f"Pass the original config explicitly: {metadata['config_error']}")
         config = load_config(path / "config.json")
     model = (model_class or Transformer)(config).to(map_location)
-    state = load_file(str(path / "model.safetensors"), device="cpu")
+    weights_file = metadata.get("weights_file", "model.safetensors")
+    weights_path = path / weights_file
+    if weights_file.endswith(".safetensors"):
+        if load_file is None:
+            raise ImportError("Loading this checkpoint requires safetensors; install it with `pip install safetensors`.")
+        state = load_file(str(weights_path), device="cpu")
+    else:
+        state = torch.load(weights_path, map_location="cpu", weights_only=True)
     for name, p in model.named_parameters():
         if name in state and p.dtype != state[name].dtype:
             p.data = p.data.to(state[name].dtype)
