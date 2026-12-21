@@ -1,0 +1,40 @@
+{
+  "__type__": "TransformerConfig",
+  "encoder": null,
+  "decoder": {
+    "__type__": "StackConfig",
+    "d_model": 192,
+    "n_heads": 6,
+    "n_layers": 6,
+    "dropout": 0.1,
+    "block": {
+      "__type__": "BlockConfig",
+      "n_heads": null,
+      "d_ff": null,
+      "dropout": 0.1,
+      "norm_style": "pre",
+      "attention": "multihead",
+      "cross_attention": "multihead",
+      "normalization": "layernorm",
+      "feedforward": "mlp",
+      "block": null
+    },
+    "blocks": null,
+    "final_norm": "layernorm"
+  },
+  "src_vocab_size": null,
+  "tgt_vocab_size": 65,
+  "src_embedding": "token",
+  "tgt_embedding": "token",
+  "src_position": "sinusoidal",
+  "tgt_position": "sinusoidal",
+  "max_seq_len": 128,
+  "head": "projection",
+  "num_classes": null,
+  "output_dim": null,
+  "pooling": "mean",
+  "loss": "cross_entropy",
+  "tie_weights": true,
+  "share_embeddings": false,
+  "initializer": "normal"
+}

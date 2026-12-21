@@ -1,6 +1,6 @@
 from torch import Tensor , nn
 from ..config import BlockConfig
-from ..interfaces import BlockCache , BlockOutPut , TransformerBlock
+from ..interfaces import BlockCache , BlockOutput , TransformerBlock
 from ..registry import registry
 
 class Block(TransformerBlock):
@@ -32,7 +32,7 @@ class Block(TransformerBlock):
         if (cache is None and use_cache) and not self.supports_cache:
             raise ValueError("block contains attention without cache support")
         a = self.attention(self._input(x,self.norm1) , mask = mask , causal = self.causal , cache = None if cache is None else cache.self_attention , use_cache = use_cache , return_weights = return_attentions)
-        x = self._residual(x , a.hidden , self.norm)
+        x = self._residual(x , a.hidden , self.norm1)
         cross = None
         if self.cross_attention is not None:
             if memory is None:
@@ -43,7 +43,7 @@ class Block(TransformerBlock):
         elif memory is not None:
             raise ValueError("decoder was constructed without cross attentoin")
 
-        x = self._residual(x , self.feedforward(self._input(x , self.norm2) , self.norm2))
+        x = self._residual(x , self.feedforward(self._input(x , self.norm2)) , self.norm2)
         out_cache = BlockCache(a.cache , None if cross == None else cross.cache) if use_cache else None
-        return BlockOutPut(x, a.weights, None if cross is None else cross.weights , out_cache)
+        return BlockOutput(x, a.weights, None if cross is None else cross.weights , out_cache)
     
