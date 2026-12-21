@@ -1,10 +1,48 @@
-import math
+"""Compatibility facade for the original kalif constructor and tuple outputs."""
+
+from dataclasses import asdict
+from contextlib import nullcontext
+import warnings
 import torch
-import torch.nn as nn
-import torch.nn.functional as F
+from torch import nn
+from kalif_transformers import GenerationConfig, Transformer, sample_token
 from config import TransformerConfiguration
-from block import Block
-from factory import positionalEncodingFactory, LayerNormFactory
+
+
+def _original_weights(state, cfg):
+    """Translate the original builder's parameter names, keeping strict loading."""
+    names = {
+        "decoderBlocks": "decoder.blocks",
+        "encoderBlocks": "encoder.blocks",
+        "ln1": "norm1",
+        "ln2": "norm2",
+        "lnCross": "norm_cross",
+        "crossAttention": "cross_attention",
+        "wq": "q_proj",
+        "wk": "k_proj",
+        "wv": "v_proj",
+        "wo": "out_proj",
+        "mlp": "feedforward",
+        "inLayer": "net.0",
+        "outLayer": "net.3",
+        "lmHead": "head.proj",
+        "finalLn": "decoder.norm" if cfg.decoder else "encoder.norm",
+    }
+    converted = {}
+    for key, value in state.items():
+        if key in ("tokEmb.weight", "posEnc.positionalEmbedding.weight"):
+            suffix = "embedding.weight" if key == "tokEmb.weight" else "position.embedding.weight"
+            if cfg.encoder:
+                converted[f"src_{suffix}"] = value
+            if cfg.decoder:
+                converted[f"tgt_{suffix}"] = value
+        elif key == "posEnc.pe" or (key.startswith("finalLn.") and cfg.layerNormType == "post"):
+            # The fixed table is regenerated. The old post-norm path skipped finalLn.
+            continue
+        else:
+            converted[".".join(names.get(part, part) for part in key.split("."))] = value
+    return converted
+
 
 class kalif(nn.Module):
     def __init__(
@@ -16,163 +54,118 @@ class kalif(nn.Module):
         n_head: int,
         n_layer: int,
         max_len: int,
-        encoder_attention_type: str = None,
-        decoder_attention_type: str = None,
-        pe: str = "learned",
+        encoder_attention_type: str | None = None,
+        decoder_attention_type: str | None = None,
+        pe: str | None = "learned",
         activation: str = "GELU",
         layer_norm_type: str = "pre",
         bias: bool = True,
-        dropout: float = 0.1
+        dropout: float = 0.1,
+        *,
+        attention_bias: bool | None = None,
     ):
         super().__init__()
+        warnings.warn(
+            "transformerBuilder.kalif is deprecated; use kalif_transformers.Transformer",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         self.config = TransformerConfiguration(
-            encoder=encoder,
-            decoder=decoder,
-            vocabSize=vocab_size,
-            dModel=d_model,
-            nHead=n_head,
-            nLayers=n_layer,
-            maxLen=max_len,
-            encoderAttentionType=encoder_attention_type,
-            decoderAttentionType=decoder_attention_type,
-            peType=pe,
-            activeFunc=activation,
-            layerNormType=layer_norm_type,
-            bias=bias,
-            dropout=dropout
+            encoder,
+            decoder,
+            vocab_size,
+            d_model,
+            n_head,
+            n_layer,
+            max_len,
+            encoder_attention_type,
+            decoder_attention_type,
+            pe,
+            activation,
+            layer_norm_type,
+            bias,
+            dropout,
+            attention_bias,
         )
-
-        # 1. Token Embeddings & Positional Encoding
-        self.tokEmb = nn.Embedding(self.config.vocabSize, self.config.dModel)
-        self.posEnc = positionalEncodingFactory.create(
-            self.config.peType,
-            dModel=self.config.dModel,
-            maxLen=self.config.maxLen,
-            dropout=self.config.dropout
-        )
-
-        # 2. Encoder & Decoder Stacks
-        if self.config.encoder:
-            self.encoderBlocks = nn.ModuleList(
-                [Block(self.config, "encoder") for _ in range(self.config.nLayers)]
-            )
-        if self.config.decoder:
-            self.decoderBlocks = nn.ModuleList(
-                [Block(self.config, "decoder") for _ in range(self.config.nLayers)]
-            )
-
-        # 3. Final LayerNorm & Language Model Head
-        self.finalLn = LayerNormFactory.create(ndim=self.config.dModel, bias=self.config.bias)
-        self.lmHead = nn.Linear(self.config.dModel, self.config.vocabSize, bias=False)
-
-        # Weight tying
-        self.tokEmb.weight = self.lmHead.weight
-
-        # 4. Apply GPT-2 / nanoGPT weight initialization
-        self.apply(self._init_weights)
-        for pn, p in self.named_parameters():
-            # Scale residual output projections by 1 / sqrt(2 * nLayers)
-            if pn.endswith("wo.weight") or pn.endswith("outLayer.weight") or pn.endswith("out_layer.weight"):
-                torch.nn.init.normal_(p, mean=0.0, std=0.02 / math.sqrt(2 * self.config.nLayers))
-
-    def _init_weights(self, module):
-        if isinstance(module, nn.Linear):
-            torch.nn.init.normal_(module.weight, mean=0.0, std=0.02)
-            if module.bias is not None:
-                torch.nn.init.zeros_(module.bias)
-        elif isinstance(module, nn.Embedding):
-            torch.nn.init.normal_(module.weight, mean=0.0, std=0.02)
+        self.model = Transformer(self.config.to_config())
 
     def forward(self, idx, enc_idx=None, targets=None):
         if self.config.encoder and self.config.decoder:
-            assert enc_idx is not None, "enc_idx is required when both encoder and decoder are True"
-            enc_out = self.posEnc(self.tokEmb(enc_idx))
-            for block in self.encoderBlocks:
-                enc_out = block(enc_out)
-
-            x = self.posEnc(self.tokEmb(idx))
-            for block in self.decoderBlocks:
-                x = block(x, encOut=enc_out)
-
-        elif self.config.decoder:
-            x = self.posEnc(self.tokEmb(idx))
-            for block in self.decoderBlocks:
-                x = block(x)
-
+            if enc_idx is None:
+                raise ValueError("enc_idx is required for encoder-decoder models")
+            output = self.model(enc_idx, decoder_inputs=idx, targets=targets)
         else:
-            x = self.posEnc(self.tokEmb(idx))
-            for block in self.encoderBlocks:
-                x = block(x)
-
-        if self.config.layerNormType.lower() == "pre":
-            x = self.finalLn(x)
-
-        logits = self.lmHead(x)
-
-        loss = None
-        if targets is not None:
-            loss = F.cross_entropy(logits.view(-1, logits.size(-1)), targets.view(-1))
-
-        return logits, loss
+            if enc_idx is not None:
+                raise ValueError("enc_idx requires an encoder-decoder model")
+            output = self.model(idx, targets=targets)
+        return output.logits, output.loss
 
     @torch.no_grad()
-    def generate(self, idx, max_new_tokens: int, temperature: float = 1.0, top_k: int = None):
-        """
-        Autoregressive text generation for Decoder-only models (e.g., nanoGPT).
-        idx: LongTensor of shape (batch_size, seq_len)
-        """
-        assert self.config.decoder and not self.config.encoder, (
-            "generate() currently supports Decoder-only models"
+    def generate(
+        self, idx, max_new_tokens: int, temperature: float = 1.0, top_k: int | None = None
+    ):
+        if not self.config.decoder or self.config.encoder:
+            raise ValueError("legacy generate supports decoder-only models")
+        config = GenerationConfig(
+            max_new_tokens=max_new_tokens, strategy="sampling", temperature=temperature, top_k=top_k
         )
+        config.validate()
         was_training = self.training
         self.eval()
+        try:
+            for _ in range(max_new_tokens):
+                logits = self.model(idx[:, -self.config.maxLen :]).logits[:, -1]
+                idx = torch.cat((idx, sample_token(logits, config)), dim=1)
+            return idx
+        finally:
+            self.train(was_training)
 
-        for _ in range(max_new_tokens):
-            # Crop context window if sequence exceeds maxLen
-            idx_cond = idx if idx.size(1) <= self.config.maxLen else idx[:, -self.config.maxLen:]
-
-            # Forward pass & extract logits for the final token position
-            logits, _ = self(idx_cond)
-            logits = logits[:, -1, :] / temperature
-
-            # Optional top-k filtering
-            if top_k is not None:
-                v, _ = torch.topk(logits, min(top_k, logits.size(-1)))
-                logits[logits < v[:, [-1]]] = float("-inf")
-
-            probs = F.softmax(logits, dim=-1)
-            next_idx = torch.multinomial(probs, num_samples=1)
-            idx = torch.cat((idx, next_idx), dim=1)
-
-        if was_training:
-            self.train()
-        return idx
-
-    def save(self, path: str):
-        torch.save({
-            "config": self.config,
-            "model_state_dict": self.state_dict()
-        }, path)
+    def save(self, path):
+        torch.save(
+            {
+                "format_version": 2,
+                "config": asdict(self.config),
+                "model_state_dict": self.model.state_dict(),
+            },
+            path,
+        )
 
     @classmethod
-    def load(cls, path: str, device: str = "cpu"):
-        checkpoint = torch.load(path, map_location=device, weights_only=False)
-        cfg = checkpoint["config"]
+    def load(cls, path, device="cpu"):
+        # Original files stored this local dataclass. Never enable unrestricted pickle.
+        safe_globals = getattr(torch.serialization, "safe_globals", None)
+        with safe_globals([TransformerConfiguration]) if safe_globals else nullcontext():
+            checkpoint = torch.load(path, map_location="cpu", weights_only=True)
+        state = checkpoint["model_state_dict"]
+        if checkpoint.get("format_version") == 2:
+            cfg = TransformerConfiguration(**checkpoint["config"])
+        elif (
+            "format_version" not in checkpoint
+            and type(checkpoint["config"]) is TransformerConfiguration
+        ):
+            cfg = TransformerConfiguration(**asdict(checkpoint["config"]))
+            # The original attention projections always included bias, even when
+            # the MLP and normalization layers were configured without it.
+            cfg.attentionBias = True
+            state = _original_weights(state, cfg)
+        else:
+            raise ValueError("unsupported kalif checkpoint format")
         model = cls(
-            encoder=cfg.encoder,
-            decoder=cfg.decoder,
-            vocab_size=cfg.vocabSize,
-            d_model=cfg.dModel,
-            n_head=cfg.nHead,
-            n_layer=cfg.nLayers,
-            max_len=cfg.maxLen,
-            encoder_attention_type=cfg.encoderAttentionType,
-            decoder_attention_type=cfg.decoderAttentionType,
-            pe=cfg.peType,
-            activation=cfg.activeFunc,
-            layer_norm_type=cfg.layerNormType,
-            bias=cfg.bias,
-            dropout=cfg.dropout
+            cfg.encoder,
+            cfg.decoder,
+            cfg.vocabSize,
+            cfg.dModel,
+            cfg.nHead,
+            cfg.nLayers,
+            cfg.maxLen,
+            cfg.encoderAttentionType,
+            cfg.decoderAttentionType,
+            cfg.peType,
+            cfg.activeFunc,
+            cfg.layerNormType,
+            cfg.bias,
+            cfg.dropout,
+            attention_bias=cfg.attentionBias,
         )
-        model.load_state_dict(checkpoint["model_state_dict"])
-        return model.to(device)
+        model.model.load_state_dict(state)
+        return model.to(device).eval()
