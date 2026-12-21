@@ -22,15 +22,26 @@ class TrainingHistory:
         self.steps, self.epochs = list(state["steps"]), list(state["epochs"])
 
     def save(self, path) -> None:
-        Path(path).write_text(json.dumps(self.state_dict(), indent=2), encoding="utf-8")
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(self.state_dict(), indent=2, allow_nan=False), encoding="utf-8")
 
     def plot(self, path=None, *, show=False):
         import matplotlib.pyplot as plt
+
         fig, axes = plt.subplots(2, 2, figsize=(11, 7), constrained_layout=True)
-        panels = [(axes[0,0], self.steps, "step", ["loss"], "Training step loss"),
-                  (axes[0,1], self.epochs, "epoch", ["train_loss", "val_loss"], "Epoch loss"),
-                  (axes[1,0], self.steps, "step", ["lr"], "Learning rate"),
-                  (axes[1,1], self.epochs, "epoch", sorted({k for row in self.epochs for k in row if k.startswith("metric/")}), "Validation metrics")]
+        panels = [
+            (axes[0, 0], self.steps, "step", ["loss"], "Training step loss"),
+            (axes[0, 1], self.epochs, "epoch", ["train_loss", "val_loss"], "Epoch loss"),
+            (axes[1, 0], self.steps, "step", ["lr"], "Learning rate"),
+            (
+                axes[1, 1],
+                self.epochs,
+                "epoch",
+                sorted({k for row in self.epochs for k in row if k.startswith("metric/")}),
+                "Validation metrics",
+            ),
+        ]
         for ax, rows, x, keys, title in panels:
             drawn = False
             for k in keys:
@@ -39,11 +50,11 @@ class TrainingHistory:
                     ax.plot(*zip(*points), label=k)
                     drawn = True
             ax.set(title=title, xlabel=x)
-            ax.grid(alpha=.2)
+            ax.grid(alpha=0.2)
             if drawn:
                 ax.legend()
             else:
-                ax.text(.5, .5, "No data yet", transform=ax.transAxes, ha="center", va="center")
+                ax.text(0.5, 0.5, "No data yet", transform=ax.transAxes, ha="center", va="center")
         if path is not None:
             fig.savefig(path, dpi=150)
         if show:
