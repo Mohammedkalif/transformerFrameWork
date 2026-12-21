@@ -1,11 +1,23 @@
 from dataclasses import dataclass, field
 from typing import Any, Literal
+from numbers import Integral
+
+
+def positive_integer(name: str, value: Any) -> None:
+    if isinstance(value, bool) or not isinstance(value, Integral) or value <= 0:
+        raise ValueError(f"{name} must be a positive integer")
 
 
 @dataclass(frozen=True)
 class ComponentSpec:
     name: str
     kwargs: dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self):
+        if not isinstance(self.name, str) or not self.name:
+            raise ValueError("component name must be a nonempty string")
+        if not isinstance(self.kwargs, dict) or not all(isinstance(k, str) for k in self.kwargs):
+            raise ValueError("component kwargs must be a dictionary with string keys")
 
 
 @dataclass(frozen=True)
@@ -29,10 +41,10 @@ class BlockConfig:
         if self.norm_style not in ("pre", "post"):
             raise ValueError("norm_style must be 'pre' or 'post'")
         heads = n_heads if self.n_heads is None else self.n_heads
-        if heads <= 0 or d_model <= 0:
-            raise ValueError("d_model and n_heads must be positive")
-        if self.d_ff is not None and self.d_ff <= 0:
-            raise ValueError("d_ff must be positive")
+        positive_integer("d_model", d_model)
+        positive_integer("n_heads", heads)
+        if self.d_ff is not None:
+            positive_integer("d_ff", self.d_ff)
         p = dropout if self.dropout is None else self.dropout
         if not 0 <= p < 1:
             raise ValueError("dropout must be in [0, 1)")
@@ -49,11 +61,15 @@ class StackConfig:
     final_norm: Any = "layernorm"
 
     def validate(self) -> None:
-        if self.d_model <= 0 or self.n_heads <= 0 or self.n_layers <= 0:
-            raise ValueError("stack dimensions and n_layers must be positive")
+        for name in ("d_model", "n_heads", "n_layers"):
+            positive_integer(name, getattr(self, name))
         if not 0 <= self.dropout < 1:
             raise ValueError("stack dropout must be in [0, 1)")
-        if self.blocks is not None and not self.blocks:
+        if not isinstance(self.block, BlockConfig):
+            raise ValueError("block must be a BlockConfig; use blocks for custom modules")
+        if self.blocks is not None and (
+            not isinstance(self.blocks, (list, tuple)) or not self.blocks
+        ):
             raise ValueError("blocks cannot be empty")
         for block in self.expanded_blocks():
             if isinstance(block, BlockConfig):
@@ -86,16 +102,20 @@ class TransformerConfig:
     def validate(self) -> None:
         if self.encoder is None and self.decoder is None:
             raise ValueError("at least one of encoder or decoder is required")
-        if self.max_seq_len <= 0:
-            raise ValueError("max_seq_len must be positive")
+        positive_integer("max_seq_len", self.max_seq_len)
         for name in ("src_vocab_size", "tgt_vocab_size", "num_classes", "output_dim"):
             value = getattr(self, name)
-            if value is not None and value <= 0:
-                raise ValueError(f"{name} must be positive")
+            if value is not None:
+                positive_integer(name, value)
         for stack in (self.encoder, self.decoder):
             if stack is not None:
+                if not isinstance(stack, StackConfig):
+                    raise ValueError("encoder and decoder must be StackConfig instances")
                 stack.validate()
         if self.share_embeddings and (self.encoder is None or self.decoder is None):
             raise ValueError("share_embeddings requires encoder and decoder")
-        if self.share_embeddings and (self.encoder.d_model != self.decoder.d_model or self.src_vocab_size != self.tgt_vocab_size):
+        if self.share_embeddings and (
+            self.encoder.d_model != self.decoder.d_model
+            or self.src_vocab_size != self.tgt_vocab_size
+        ):
             raise ValueError("shared embeddings require equal dimensions and vocabulary sizes")
