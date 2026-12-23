@@ -1,0 +1,122 @@
+name: Publish verified Caliph release to PyPI
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "Type caliphflow==0.2.0 to approve public publication"
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency: caliphflow-production
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && inputs.confirmation == 'caliphflow==0.2.0'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/caliphflow/0.2.0/
+    permissions:
+      actions: read
+      id-token: write
+    steps:
+      - name: Retrieve the exact distributions verified on TestPyPI
+        uses: actions/download-artifact@v8
+        with:
+          name: caliphflow-dist
+          path: dist
+          github-token: ${{ github.token }}
+          run-id: 51250291262
+      - name: Verify release contents and check for previous uploads
+        id: files
+        shell: python
+        run: |
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          from urllib.error import HTTPError
+          from urllib.request import urlopen
+
+          expected = {
+              "caliphflow-0.2.0-py3-none-any.whl": "483fdefa6c2908b9565fef9b3965afdfe536ee5e29afbc161b6e5df6fbb166a1",
+              "caliphflow-0.2.0.tar.gz": "e477138fbbec10251a08379b907f3caacaca33b6f876391cf161a01cf3c32b63",
+          }
+          for name, digest in expected.items():
+              if hashlib.sha256(Path("dist", name).read_bytes()).hexdigest() != digest:
+                  raise ValueError(f"{name} differs from the verified TestPyPI file")
+
+          try:
+              with urlopen("https://pypi.org/pypi/caliphflow/json", timeout=20) as response:
+                  existing = json.load(response)["releases"].get("0.2.0")
+              if not existing:
+                  raise ValueError("The project name is already in use on PyPI")
+          except HTTPError as error:
+              if error.code != 404:
+                  raise
+              existing = []
+
+          pending = set(expected)
+          for file in existing:
+              name = file["filename"]
+              if expected.get(name) != file["digests"]["sha256"]:
+                  raise ValueError(f"Conflicting file already published on PyPI: {name}")
+              pending.remove(name)
+          if pending:
+              Path("pending").mkdir()
+              for name in pending:
+                  Path("dist", name).rename(Path("pending", name))
+              with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+                  print("upload=true", file=output)
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        if: steps.files.outputs.upload == 'true'
+        with:
+          packages-dir: pending/
+
+  verify:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ["caliphflow", "caliphflow==0.2.0"]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: 67f0232cf20c41886e5cb83485e9dfdb09c59b23
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v8
+        with:
+          name: caliphflow-dist
+          path: dist
+          github-token: ${{ github.token }}
+          run-id: 51250291262
+      - name: Install from PyPI and exercise the installed package
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        env:
+          PACKAGE: ${{ matrix.package }}
+        run: |
+          python -m venv verify
+          source verify/bin/activate
+          python -m pip install --upgrade pip
+          python -m pip install torch==2.12.0 --index-url https://download.pytorch.org/whl/cpu
+          for attempt in {1..12}; do
+            if python -m pip install --no-cache-dir --index-url https://pypi.org/simple "$PACKAGE"; then
+              break
+            fi
+            if [ "$attempt" = 12 ]; then exit 1; fi
+            sleep 10
+          done
+          python -m pip check
+          python -I -c 'from importlib.metadata import version; assert version("caliphflow") == "0.2.0"'
+          python -I "$GITHUB_WORKSPACE/tests/check_wheel.py" "$GITHUB_WORKSPACE"/dist/*.whl

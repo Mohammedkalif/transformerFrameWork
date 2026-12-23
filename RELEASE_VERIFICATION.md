@@ -93,6 +93,12 @@ published both files. The hosted verifier timed out after 12 metadata requests
 spanning roughly 55 seconds. It stopped before pip installation. The initial
 logs do not distinguish cached 404 responses from partially visible releases.
 
+[Attempt 2](https://github.com/Mohammedkalif/transformerFrameWork/actions/runs/51260539771/attempts/2)
+succeeded in 44 seconds on the original release commit. The verification job
+matched both SHA-256 digests, installed the pinned wheel from TestPyPI in a
+fresh Python 3.12 environment, passed pip check and exercised the installed
+package. The release commit for tagging is `67f0232cf20c41886e5cb83485e9dfdb09c59b23`.
+
 An independent check downloaded both files from TestPyPI, compared their
 SHA-256 digests with the index and inspected the GitHub publisher records.
 All 44 library files matched the source. The wheel members matched the locally
@@ -108,14 +114,14 @@ reports missing files and rejects conflicting digests immediately. Its new
 regression exercises delayed visibility, partial results and an invalid digest.
 Including this regression, the follow-up suite passed all 191 cases with
 CUDA and 91% statement coverage. The CPU-only run passed 187 cases with
-four CUDA skips. The follow-up changed verification code and this report only.
+four CUDA skips. The [follow-up CI run](https://github.com/Mohammedkalif/transformerFrameWork/actions/runs/51273932691) passed both matrix jobs. The follow-up changed verification code and this report only.
 
 ## Release checklist
 
 - [x] Verify local CPU and CUDA suites, examples, distributions and clean installs.
 - [x] Verify both hosted jobs on the release candidate.
 - [x] Publish through TestPyPI Trusted Publishing and verify the exact installed version independently.
-- [ ] Confirm the hosted verification retry on the original run.
+- [x] Confirm the hosted verification retry on the original run.
 - [ ] Present the release summary and obtain explicit production approval.
 - [ ] Publish the same verified files, check both default and pinned installs and inspect the rendered PyPI page.
 - [ ] Tag the verified commit with the annotated v0.2.0 tag and attach both distributions and their checksums to a GitHub Release.
