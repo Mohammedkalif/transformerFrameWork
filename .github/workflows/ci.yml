@@ -40,3 +40,16 @@ jobs:
       - name: Smoke-test installed wheel outside the checkout
         working-directory: /tmp
         run: python -I "$GITHUB_WORKSPACE/tests/check_wheel.py" "$GITHUB_WORKSPACE"/dist/*.whl
+      - name: Record release checksums
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.python == '3.12'
+        shell: bash
+        run: sha256sum dist/* | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Retain the tested distributions
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.python == '3.12'
+        uses: actions/upload-artifact@v7
+        with:
+          name: caliphflow-dist
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+          if-no-files-found: error

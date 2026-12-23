@@ -1,0 +1,104 @@
+name: Publish and verify on TestPyPI
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency: caliphflow-testpypi
+
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    outputs:
+      run_id: ${{ steps.ci.outputs.run_id }}
+    steps:
+      - name: Require successful main CI for this commit
+        id: ci
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          run_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$GITHUB_SHA&status=success&per_page=1" --jq '.workflow_runs[0].id // empty')
+          if [ -z "$run_id" ]; then
+            echo "::error::Wait for Framework checks to pass on this main commit."
+            exit 1
+          fi
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: candidate
+    runs-on: ubuntu-latest
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/project/caliphflow/
+    permissions:
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: caliphflow-dist
+          path: dist
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.candidate.outputs.run_id }}
+      - name: Check for files already uploaded by an earlier attempt
+        id: pending
+        shell: bash
+        run: |
+          wheels=(dist/caliphflow-*.whl)
+          version=$(basename "${wheels[0]}" | cut -d- -f2)
+          status=$(curl -sS -o release.json -w '%{http_code}' "https://test.pypi.org/pypi/caliphflow/$version/json")
+          case "$status" in
+            404) ;;
+            200)
+              mkdir uploaded
+              for file in dist/*; do
+                digest=$(jq -r --arg name "$(basename "$file")" '.urls[] | select(.filename == $name) | .digests.sha256' release.json)
+                if [ -n "$digest" ]; then
+                  echo "$digest  $file" | sha256sum --check
+                  mv "$file" uploaded/
+                fi
+              done
+              ;;
+            *) echo "::error::TestPyPI returned HTTP $status"; exit 1 ;;
+          esac
+          if compgen -G 'dist/*' >/dev/null; then
+            echo "upload=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        if: steps.pending.outputs.upload == 'true'
+        with:
+          repository-url: https://test.pypi.org/legacy/
+
+  verify:
+    needs: [candidate, publish]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v8
+        with:
+          name: caliphflow-dist
+          path: dist
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.candidate.outputs.run_id }}
+      - name: Install runtime dependencies in a fresh environment
+        run: |
+          python -m venv "$RUNNER_TEMP/verify"
+          source "$RUNNER_TEMP/verify/bin/activate"
+          python -m pip install --upgrade pip
+          python -m pip install torch==2.12.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install numpy packaging --index-url https://pypi.org/simple
+      - name: Verify both published files and install the exact TestPyPI wheel
+        working-directory: ${{ runner.temp }}
+        run: |
+          source verify/bin/activate
+          python -I "$GITHUB_WORKSPACE/tests/check_testpypi.py" "$GITHUB_WORKSPACE/dist" | tee -a "$GITHUB_STEP_SUMMARY"
+          python -m pip check
+          python -I "$GITHUB_WORKSPACE/tests/check_wheel.py" "$GITHUB_WORKSPACE"/dist/*.whl
+        shell: bash
