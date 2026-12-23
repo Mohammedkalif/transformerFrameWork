@@ -113,7 +113,7 @@ def save_pretrained(model, path) -> None:
     """Stage a complete export before replacing any files in the destination."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(prefix=".kalif-", dir=path.parent) as staging:
+    with TemporaryDirectory(prefix=".caliphflow-", dir=path.parent) as staging:
         staging = Path(staging)
         _write_pretrained(model, staging)
         path.mkdir(parents=True, exist_ok=True)

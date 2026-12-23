@@ -14,3 +14,13 @@ build/
 *.safetensors
 checkpoints/
 .ipynb_checkpoints/
+.coverage.*
+coverage.xml
+*.log
+runs/
+.env
+.env.*
+!.env.example
+.pypirc
+.aws/
+*.pth

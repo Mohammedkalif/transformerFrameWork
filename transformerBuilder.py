@@ -4,9 +4,9 @@ from dataclasses import asdict
 import warnings
 import torch
 from torch import nn
-from kalif_transformers import GenerationConfig, Transformer, sample_token
-from kalif_transformers.serialization.io import load_restricted
-from kalif_transformers.utils.mode import temporary_eval
+from caliphflow import GenerationConfig, Transformer, sample_token
+from caliphflow.serialization.io import load_restricted
+from caliphflow.utils.mode import temporary_eval
 from config import TransformerConfiguration
 
 
@@ -67,7 +67,7 @@ class kalif(nn.Module):
     ):
         super().__init__()
         warnings.warn(
-            "transformerBuilder.kalif is deprecated; use kalif_transformers.Transformer",
+            "transformerBuilder.kalif is deprecated; use caliphflow.Transformer",
             DeprecationWarning,
             stacklevel=2,
         )

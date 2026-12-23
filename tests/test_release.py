@@ -7,8 +7,8 @@ import pytest
 import torch
 from torch import nn
 
-import kalif_transformers as kt
-from kalif_transformers.serialization import io
+import caliphflow as kt
+from caliphflow.serialization import io
 
 
 def test_import_all_modules_and_compatibility_wrappers():

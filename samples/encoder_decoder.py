@@ -1,7 +1,7 @@
 """Teacher forcing and generation with different encoder/decoder dimensions."""
 
 import torch
-from kalif_transformers import (
+from caliphflow import (
     GenerationConfig,
     Generator,
     StackConfig,

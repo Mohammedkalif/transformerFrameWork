@@ -1,7 +1,7 @@
 """A small causal language model with RoPE, grouped-query attention and SwiGLU."""
 
 import torch
-from kalif_transformers import (
+from caliphflow import (
     BlockConfig,
     ComponentSpec,
     GenerationConfig,

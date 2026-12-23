@@ -1,4 +1,4 @@
-from kalif_transformers import (
+from caliphflow import (
     PlotCallback,
     StackConfig,
     Trainer,

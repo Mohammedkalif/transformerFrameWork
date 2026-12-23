@@ -7,7 +7,7 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
-from kalif_transformers import (
+from caliphflow import (
     BlockCache,
     Callback,
     ComponentSpec,
@@ -260,7 +260,7 @@ def test_generation_zero_tokens_errors_and_stream_close_restore_mode():
 
 
 def test_torch_serialization_fallback_and_failed_export(tmp_path, monkeypatch):
-    from kalif_transformers.serialization import io
+    from caliphflow.serialization import io
 
     monkeypatch.setattr(io, "save_file", None)
     model = simple_lm().eval()
@@ -357,7 +357,7 @@ def test_all_decoder_parameters_receive_gradients():
 
 
 def test_old_export_unused_norm_migration(tmp_path, monkeypatch):
-    from kalif_transformers.serialization import io
+    from caliphflow.serialization import io
 
     monkeypatch.setattr(io, "save_file", None)
     model = simple_lm().eval()

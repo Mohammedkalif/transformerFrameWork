@@ -1,10 +1,10 @@
 """Compatibility configuration for the original transformerBuilder API.
 
-New applications should use kalif_transformers.TransformerConfig directly.
+New applications should use caliphflow.TransformerConfig directly.
 """
 
 from dataclasses import dataclass
-from kalif_transformers import BlockConfig, ComponentSpec, StackConfig, TransformerConfig
+from caliphflow import BlockConfig, ComponentSpec, StackConfig, TransformerConfig
 
 
 @dataclass

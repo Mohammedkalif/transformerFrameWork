@@ -1,26 +1,47 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77.0.3", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "kalif-transformers"
-version = "0.2.0"
+name = "caliphflow"
+dynamic = ["version"]
 description = "Composable PyTorch transformers for language, vision, and sequence modeling"
 readme = "README.md"
+authors = [{name = "Mohammed Kalif T"}]
+keywords = ["transformer", "pytorch", "attention", "deep learning", "research"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Typing :: Typed",
+]
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dependencies = ["torch>=2.10.0,!=2.14.*", "numpy>=1.23", "packaging>=23"]
+
+[project.urls]
+Repository = "https://github.com/Mohammedkalif/transformerFrameWork"
+Documentation = "https://github.com/Mohammedkalif/transformerFrameWork/tree/main/docs"
+Issues = "https://github.com/Mohammedkalif/transformerFrameWork/issues"
+Changelog = "https://github.com/Mohammedkalif/transformerFrameWork/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 serialization = ["safetensors>=0.4"]
 plot = ["matplotlib>=3.7"]
-dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.9", "build>=1.2", "safetensors>=0.4", "matplotlib>=3.7"]
+dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.9", "build>=1.2", "twine>=6.1", "safetensors>=0.4", "matplotlib>=3.7"]
+
+[tool.setuptools.dynamic]
+version = {attr = "caliphflow._version.__version__"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
+include = ["caliphflow", "caliphflow.*"]
 namespaces = false
 
 [tool.setuptools.package-data]
-kalif_transformers = ["py.typed"]
+caliphflow = ["py.typed"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

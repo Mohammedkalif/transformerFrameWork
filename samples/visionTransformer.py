@@ -1,7 +1,7 @@
 """Image classification using the same Transformer and component registry."""
 
 import torch
-from kalif_transformers import ComponentSpec, StackConfig, Transformer, TransformerConfig
+from caliphflow import ComponentSpec, StackConfig, Transformer, TransformerConfig
 
 
 def main():

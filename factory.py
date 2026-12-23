@@ -2,7 +2,7 @@
 
 import torch
 from torch import nn
-from kalif_transformers import FeedForward, LayerNorm, MultiHeadAttention, registry
+from caliphflow import FeedForward, LayerNorm, MultiHeadAttention, registry
 
 
 class _AttentionAdapter(nn.Module):

@@ -4,7 +4,7 @@ import pytest
 import torch
 from torch import nn
 
-from kalif_transformers import (
+from caliphflow import (
     Callback,
     CheckpointCallback,
     CrossEntropy,

@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 import torch
 from torch.utils.data import DataLoader, Dataset, Subset
-from kalif_transformers import (
+from caliphflow import (
     BlockConfig,
     CheckpointCallback,
     StackConfig,

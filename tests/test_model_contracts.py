@@ -4,13 +4,14 @@ import pytest
 import torch
 from torch import nn
 
-from kalif_transformers import (
+from caliphflow import (
     Attention,
     AttentionOutput,
     Block,
     BlockConfig,
     BlockOutput,
     ComponentSpec,
+    Decoder,
     Encoder,
     GenerationConfig,
     Generator,
@@ -74,6 +75,29 @@ def test_nested_kwargs_snapshot_and_factory_mutation():
     assert options == {"widths": [1, 2]}
     options["widths"].clear()
     assert model.get_config().decoder.block.feedforward.kwargs["options"] == {"widths": [1, 2]}
+
+
+@pytest.mark.parametrize("stack_class", [Encoder, Decoder])
+def test_standalone_stack_snapshots(stack_class):
+    def factory(options, d_model):
+        options["widths"].append(d_model)
+        return nn.Linear(d_model, d_model)
+
+    registry.register("feedforward", "standalone_snapshot", factory, replace=True)
+    options = {"widths": [1]}
+    cfg = stack(
+        blocks=[BlockConfig(feedforward=ComponentSpec("standalone_snapshot", {"options": options}))]
+    )
+    model = stack_class(cfg).eval()
+    assert options["widths"] == [1]
+    x = torch.randn(2, 3, 8)
+    before = model(x).last_hidden_state
+    for view in (cfg, model.config):
+        view.d_model = 16
+        view.blocks[0].feedforward.kwargs["options"]["widths"].clear()
+        view.blocks.clear()
+    assert model.config.blocks[0].feedforward.kwargs["options"]["widths"] == [1]
+    torch.testing.assert_close(model(x).last_hidden_state, before)
 
 
 class RecordingBlock(TransformerBlock):

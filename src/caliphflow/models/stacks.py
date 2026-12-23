@@ -1,7 +1,7 @@
 from dataclasses import replace
 
 from torch import Tensor, nn
-from ..config import BlockConfig, ComponentSpec, StackConfig
+from ..config import BlockConfig, ComponentSpec, StackConfig, snapshot
 from ..interfaces import BlockCache, BlockOutput, KVCache, StackOutput, accepts_position_ids
 from ..registry import registry
 from ..utils.masks import combine_masks
@@ -45,7 +45,8 @@ class Stack(nn.Module):
     ):
         super().__init__()
         config.validate()
-        self.config = config
+        self._config = snapshot(config)
+        config = self.config
         self.causal = causal
         self.context_dim = context_dim
         common = dict(
@@ -65,6 +66,10 @@ class Stack(nn.Module):
         self.supports_cache = causal and all(
             getattr(b, "supports_cache", False) for b in self.blocks
         )
+
+    @property
+    def config(self) -> StackConfig:
+        return snapshot(self._config)
 
     def cache_length(self, past_key_values) -> int:
         if past_key_values is None:
@@ -107,8 +112,8 @@ class Stack(nn.Module):
         return_hidden_states: bool = False,
         return_attentions: bool = False,
     ) -> StackOutput:
-        if x.ndim != 3 or x.shape[-1] != self.config.d_model or x.shape[1] == 0 or x.shape[0] == 0:
-            raise ValueError(f"expected nonempty [B,T,{self.config.d_model}] embedded input")
+        if x.ndim != 3 or x.shape[-1] != self._config.d_model or x.shape[1] == 0 or x.shape[0] == 0:
+            raise ValueError(f"expected nonempty [B,T,{self._config.d_model}] embedded input")
         if (use_cache or past_key_values is not None) and not self.supports_cache:
             raise ValueError("this stack does not support caching")
         past_len = self.cache_length(past_key_values)

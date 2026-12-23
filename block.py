@@ -2,7 +2,7 @@
 
 import torch
 from torch import nn
-from kalif_transformers import Block as TransformerBlock
+from caliphflow import Block as TransformerBlock
 from config import TransformerConfiguration
 
 

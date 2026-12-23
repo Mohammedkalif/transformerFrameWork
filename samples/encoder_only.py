@@ -1,7 +1,7 @@
 """Padding-aware sequence classification with learned absolute positions."""
 
 import torch
-from kalif_transformers import ComponentSpec, StackConfig, Transformer, TransformerConfig
+from caliphflow import ComponentSpec, StackConfig, Transformer, TransformerConfig
 
 
 def main():
