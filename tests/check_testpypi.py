@@ -18,24 +18,27 @@ def check_testpypi(directory: Path) -> None:
         path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in (wheel, source)
     }
     url = f"https://test.pypi.org/pypi/caliphflow/{version}/json"
-    # The two files may take a few seconds to become visible on the index.
-    for attempt in range(12):
+    # The pre-upload check can leave a cached 404 while the index updates.
+    deadline = time.monotonic() + 300
+    while True:
         try:
-            with urlopen(url, timeout=15) as response:
+            with urlopen(f"{url}?check={time.time_ns()}", timeout=15) as response:
                 release = json.load(response)
         except HTTPError as error:
-            if error.code != 404:
+            if error.code not in (404, 502, 503, 504):
                 raise
+            status = f"HTTP {error.code} for caliphflow {version}"
         else:
             published = {f["filename"]: f["digests"]["sha256"] for f in release["urls"]}
             if published == expected:
                 break
             if any(expected.get(name) != digest for name, digest in published.items()):
                 raise ValueError("TestPyPI files differ from the verified CI artifacts")
-        if attempt < 11:
-            time.sleep(5)
-    else:
-        raise RuntimeError("Both distributions have not appeared on TestPyPI")
+            status = "missing " + ", ".join(sorted(expected.keys() - published.keys()))
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"TestPyPI verification timed out after five minutes: {status}")
+        print(f"Waiting for TestPyPI: {status}", file=sys.stderr, flush=True)
+        time.sleep(10)
 
     for filename, digest in expected.items():
         print(f"- `{filename}` SHA-256 `{digest}`", flush=True)
